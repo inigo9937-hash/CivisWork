@@ -1,6 +1,11 @@
 package com.example.ui.viewmodel
 
 import android.app.Application
+import android.content.Context
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.audio.AcousticEngine
@@ -15,12 +20,15 @@ import com.example.data.db.PrlIncidentEntity
 import com.example.data.db.PrlSatelliteEntity
 import com.example.data.db.WorkplaceZoneEntity
 import com.example.data.repository.CivisWorkRepository
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
@@ -41,7 +49,9 @@ data class CivisWorkShieldState(
     val activeZoneName: String = "Mostrador Atención Ciudadana",
     val lastStatusNote: String = "Inactivo · Requiere cartel informativo PRL/RGPD",
     val hits: List<EphemeralSpeechHit> = emptyList(),
-    val lastCnvRewrite: CnvRewriteResult? = null
+    val lastCnvRewrite: CnvRewriteResult? = null,
+    val cnvAuditedCount: Int = 0,
+    val cnvNeutralizedCount: Int = 0
 )
 
 class CivisWorkViewModel(application: Application) : AndroidViewModel(application) {
@@ -66,8 +76,13 @@ class CivisWorkViewModel(application: Application) : AndroidViewModel(applicatio
     private val _shieldState = MutableStateFlow(CivisWorkShieldState())
     val shieldState: StateFlow<CivisWorkShieldState> = _shieldState.asStateFlow()
 
+    private val _microPauseSec = MutableStateFlow(0)
+    val microPauseSec: StateFlow<Int> = _microPauseSec.asStateFlow()
+
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
+
+    private var microPauseJob: Job? = null
 
     init {
         acousticEngine.updateConfig(thresholdDb = 68, hysteresisSec = 4)
@@ -81,8 +96,12 @@ class CivisWorkViewModel(application: Application) : AndroidViewModel(applicatio
         _snackbarMessage.value = null
     }
 
-    private fun postNotice(msg: String) {
+    fun showNotice(msg: String) {
         _snackbarMessage.value = msg
+    }
+
+    private fun postNotice(msg: String) {
+        showNotice(msg)
     }
 
     fun selectZone(zone: WorkplaceZoneEntity) {
@@ -91,6 +110,11 @@ class CivisWorkViewModel(application: Application) : AndroidViewModel(applicatio
         }
         acousticEngine.updateConfig(thresholdDb = zone.thresholdDb, hysteresisSec = 4)
         postNotice("Zona PRL activa: ${zone.name} (Umbral ${zone.thresholdDb} dB)")
+    }
+
+    fun updateAcousticThreshold(thresholdDb: Int) {
+        val clamped = thresholdDb.coerceIn(55, 85)
+        acousticEngine.updateConfig(thresholdDb = clamped, hysteresisSec = 4)
     }
 
     fun switchAcousticMode(mode: AudioInputMode, hasRecordPermission: Boolean) {
@@ -129,7 +153,6 @@ class CivisWorkViewModel(application: Application) : AndroidViewModel(applicatio
             return
         }
         val result = AntiMobbingAnalyzer.analyzeWorkplaceText(transientPhrase)
-        // Transient phrase is immediately discarded from RAM; only anonymous category statistics are kept
         if (result.flags.isNotEmpty()) {
             val top = result.flags.first()
             val stamp = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss"))
@@ -160,11 +183,18 @@ class CivisWorkViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun analyzeAndRewriteCnv(draftText: String) {
         val rewrite = AntiMobbingAnalyzer.rewriteToCnv(draftText)
-        _shieldState.update { it.copy(lastCnvRewrite = rewrite) }
-        if (rewrite.analysis.severity >= 2) {
+        val isRisky = rewrite.analysis.severity >= 2
+        _shieldState.update {
+            it.copy(
+                lastCnvRewrite = rewrite,
+                cnvAuditedCount = it.cnvAuditedCount + 1,
+                cnvNeutralizedCount = it.cnvNeutralizedCount + if (isRisky) 1 else 0
+            )
+        }
+        if (isRisky) {
             viewModelScope.launch {
                 repository.recordIncident(
-                    zoneName = "Oficina Abierta RRHH",
+                    zoneName = _shieldState.value.activeZoneName,
                     channel = "text_chat",
                     category = "${rewrite.analysis.dominantCategory.code} neutralizada antes de envío",
                     severity = rewrite.analysis.severity,
@@ -180,6 +210,7 @@ class CivisWorkViewModel(application: Application) : AndroidViewModel(applicatio
         val next = !_shieldState.value.silentSosActive
         _shieldState.update { it.copy(silentSosActive = next) }
         if (next) {
+            triggerDiscreteHapticConfirmation()
             viewModelScope.launch {
                 repository.recordIncident(
                     zoneName = zone,
@@ -194,6 +225,42 @@ class CivisWorkViewModel(application: Application) : AndroidViewModel(applicatio
         } else {
             postNotice("SOS Silencioso cerrado")
         }
+    }
+
+    private fun triggerDiscreteHapticConfirmation() {
+        try {
+            val app = getApplication<Application>()
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vm = app.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                vm?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                app.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            }
+            if (vibrator?.hasVibrator() == true) {
+                vibrator.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 120, 80, 180), -1))
+            }
+        } catch (_: Throwable) {
+            // Safe fallback if vibrator hardware is absent on emulator
+        }
+    }
+
+    fun startMicroPause60s() {
+        microPauseJob?.cancel()
+        _microPauseSec.value = 60
+        acousticEngine.playHarmonicTone(HarmonicToneKind.BOWL_432HZ)
+        microPauseJob = viewModelScope.launch {
+            while (isActive && _microPauseSec.value > 0) {
+                delay(1000)
+                _microPauseSec.update { (it - 1).coerceAtLeast(0) }
+            }
+        }
+    }
+
+    fun stopMicroPause() {
+        microPauseJob?.cancel()
+        microPauseJob = null
+        _microPauseSec.value = 0
     }
 
     fun awardHealthyTeam(teamId: String) {
@@ -227,6 +294,7 @@ class CivisWorkViewModel(application: Application) : AndroidViewModel(applicatio
 
     override fun onCleared() {
         super.onCleared()
+        microPauseJob?.cancel()
         acousticEngine.release()
     }
 }

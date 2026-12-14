@@ -1,8 +1,11 @@
 package com.example.ui.screens
 
+import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,14 +20,17 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Sensors
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -39,7 +45,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.core.security.PrlAuditSeal
@@ -50,6 +59,7 @@ import com.example.data.db.PrlSatelliteEntity
 import com.example.ui.components.PrlHeroBanner
 import com.example.ui.theme.BrandColors
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CivisWorkAuditScreen(
     satellites: List<PrlSatelliteEntity>,
@@ -57,9 +67,17 @@ fun CivisWorkAuditScreen(
     healthyTeams: List<HealthyTeamEntity>,
     currentAvgDb: Double,
     onTriggerSatellite: (String, Int, String, String) -> Unit,
-    onPurgeIncidents: () -> Unit
+    onPurgeIncidents: () -> Unit,
+    onShowNotice: (String) -> Unit
 ) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     var activeSeal by remember { mutableStateOf<PrlAuditSeal?>(null) }
+    var selectedFilter by remember { mutableStateOf("all") }
+
+    val filteredIncidents = remember(incidents, selectedFilter) {
+        if (selectedFilter == "all") incidents else incidents.filter { it.channel == selectedFilter }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -259,14 +277,35 @@ fun CivisWorkAuditScreen(
                 }
 
                 Text(
-                    text = "Registro Estadístico Anónimo PRL / OIT C190 (${incidents.size})",
+                    text = "Registro Estadístico Anónimo PRL / OIT C190 (${filteredIncidents.size})",
                     style = MaterialTheme.typography.titleMedium,
                     color = BrandColors.Slate900
                 )
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val filters = listOf(
+                        "all" to "Todos",
+                        "silent_sos" to "SOS",
+                        "speech_keyword" to "Voz RAM",
+                        "text_chat" to "CNV",
+                        "acoustic" to "Acústico"
+                    )
+                    filters.forEach { (key, label) ->
+                        FilterChip(
+                            selected = selectedFilter == key,
+                            onClick = { selectedFilter = key },
+                            label = { Text(label) },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        )
+                    }
+                }
             }
         }
 
-        if (incidents.isEmpty()) {
+        if (filteredIncidents.isEmpty()) {
             item {
                 Card(
                     modifier = Modifier
@@ -277,7 +316,7 @@ fun CivisWorkAuditScreen(
                     border = BorderStroke(1.dp, BrandColors.BorderLight)
                 ) {
                     Text(
-                        text = "Sin incidencias estadísticas pendientes en el registro PRL.",
+                        text = "Sin incidencias estadísticas para este filtro en el registro PRL.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = BrandColors.Slate600,
                         modifier = Modifier.padding(16.dp)
@@ -285,7 +324,7 @@ fun CivisWorkAuditScreen(
                 }
             }
         } else {
-            items(incidents, key = { it.id }) { inc ->
+            items(filteredIncidents, key = { it.id }) { inc ->
                 val sevColor = when (inc.severity) {
                     3 -> BrandColors.SemRojoTx
                     2 -> BrandColors.SemNaranjaTx
@@ -316,7 +355,8 @@ fun CivisWorkAuditScreen(
                             Text(
                                 text = inc.zoneName,
                                 style = MaterialTheme.typography.titleMedium,
-                                color = BrandColors.Slate900
+                                color = BrandColors.Slate900,
+                                modifier = Modifier.weight(1f)
                             )
                             Surface(color = sevBg, shape = RoundedCornerShape(99.dp)) {
                                 Text(
@@ -346,16 +386,80 @@ fun CivisWorkAuditScreen(
     }
 
     activeSeal?.let { seal ->
+        val totalScore = healthyTeams.sumOf { it.fairPlayScore }
+        val reportText = buildString {
+            appendLine("ACTA TÉCNICA ESTADÍSTICA PRL · CIVISWORK")
+            appendLine("Normativa: NTP 854 INSST · ITSS 104/2021 · Convenio 190 OIT · RGPD Art. 25")
+            appendLine("Fecha de emisión: ${seal.issuedDate}")
+            appendLine("Sello HMAC-SHA256: ${seal.sealCode}")
+            appendLine("Huella SHA-256: ${seal.sha256Prefix}")
+            appendLine("Promedio acústico actual: ${currentAvgDb.toInt()} dB")
+            appendLine("Eventos estadísticos anónimos: ${incidents.size}")
+            appendLine("Índice acumulado Equipos Saludables ENWHP: $totalScore pts")
+            appendLine("Declaración RGPD: 0% audio grabado, 0% texto literal almacenado.")
+        }
+
         AlertDialog(
             onDismissRequest = { activeSeal = null },
             title = { Text("Sello Técnico PRL / ITSS 104-2021") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Código de Sello HMAC-SHA256:")
-                    Text(seal.sealCode, fontWeight = FontWeight.Bold, color = BrandColors.BlueEnterpriseDark)
+                    Text(
+                        seal.sealCode,
+                        fontWeight = FontWeight.Bold,
+                        color = BrandColors.BlueEnterpriseDark
+                    )
                     Text("Huella SHA-256: ${seal.sha256Prefix}...")
                     Text("Fecha de emisión: ${seal.issuedDate}")
                     Text("Resumen: ${incidents.size} eventos estadísticos anónimos (0% texto literal o audio almacenado).")
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                clipboard.setText(AnnotatedString(reportText))
+                                onShowNotice("Acta PRL copiada al portapapeles")
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("copy_prl_report_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ContentCopy,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Copiar")
+                        }
+                        Button(
+                            onClick = {
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, "Acta Técnica PRL CivisWork · ${seal.sealCode}")
+                                    putExtra(Intent.EXTRA_TEXT, reportText)
+                                }
+                                context.startActivity(Intent.createChooser(shareIntent, "Exportar Acta PRL"))
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = BrandColors.BlueEnterprise),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("share_prl_report_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Share,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Exportar")
+                        }
+                    }
                 }
             },
             confirmButton = {

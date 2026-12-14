@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -20,8 +22,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -40,11 +44,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.core.nlp.CnvRewriteResult
 import com.example.data.db.HealthyTeamEntity
+import com.example.ui.components.KpiMetricTile
 import com.example.ui.components.PrlHeroBanner
 import com.example.ui.theme.BrandColors
 
@@ -52,10 +60,15 @@ import com.example.ui.theme.BrandColors
 @Composable
 fun CivisWorkCnvScreen(
     lastCnvRewrite: CnvRewriteResult?,
+    cnvAuditedCount: Int,
+    cnvNeutralizedCount: Int,
     healthyTeams: List<HealthyTeamEntity>,
     onAnalyzeAndRewriteCnv: (String) -> Unit,
-    onAwardHealthyTeam: (String) -> Unit
+    onAwardHealthyTeam: (String) -> Unit,
+    onShowNotice: (String) -> Unit
 ) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     var draftText by remember { mutableStateOf("") }
 
     LazyColumn(
@@ -79,6 +92,26 @@ fun CivisWorkCnvScreen(
                     gradientEnd = BrandColors.TealHealthy,
                     privacyPill = "100% On-Device"
                 )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    KpiMetricTile(
+                        label = "Auditados",
+                        value = "$cnvAuditedCount",
+                        caption = "Borradores evaluados en sesión",
+                        accentColor = BrandColors.BlueEnterprise,
+                        modifier = Modifier.weight(1f)
+                    )
+                    KpiMetricTile(
+                        label = "Neutralizados",
+                        value = "$cnvNeutralizedCount",
+                        caption = "Mensajes tensos reformulados",
+                        accentColor = BrandColors.TealHealthy,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
 
                 // CNV Rewriter Card
                 Card(
@@ -153,69 +186,123 @@ fun CivisWorkCnvScreen(
                             Text("Auditar Riesgo Mobbing y Reescribir CNV")
                         }
 
-                        if (lastCnvRewrite != null) {
-                            val sev = lastCnvRewrite.analysis.severity
-                            val bg = when (sev) {
-                                3 -> BrandColors.SemRojoBg
-                                2 -> BrandColors.SemNaranjaBg
-                                else -> BrandColors.SemVerdeBg
-                            }
-                            val fg = when (sev) {
-                                3 -> BrandColors.SemRojoTx
-                                2 -> BrandColors.SemNaranjaTx
-                                else -> BrandColors.SemVerdeTx
-                            }
-                            Surface(
-                                color = bg,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        AnimatedVisibility(visible = lastCnvRewrite != null) {
+                            if (lastCnvRewrite != null) {
+                                val sev = lastCnvRewrite.analysis.severity
+                                val bg = when (sev) {
+                                    3 -> BrandColors.SemRojoBg
+                                    2 -> BrandColors.SemNaranjaBg
+                                    else -> BrandColors.SemVerdeBg
+                                }
+                                val fg = when (sev) {
+                                    3 -> BrandColors.SemRojoTx
+                                    2 -> BrandColors.SemNaranjaTx
+                                    else -> BrandColors.SemVerdeTx
+                                }
+                                Surface(
+                                    color = bg,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Text(
-                                            text = lastCnvRewrite.analysis.summaryLabel,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = fg,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Text(
-                                            text = "Riesgo ${lastCnvRewrite.analysis.riskScore}/100",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = fg,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-
-                                    lastCnvRewrite.analysis.flags.forEach { flag ->
-                                        Text(
-                                            text = "• ${flag.label} (${flag.ntpReference})",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = fg
-                                        )
-                                    }
-
-                                    Surface(
-                                        color = Color.White,
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Column(modifier = Modifier.padding(10.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
                                             Text(
-                                                text = "Propuesta Asertiva CNV:",
+                                                text = lastCnvRewrite.analysis.summaryLabel,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = fg,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Text(
+                                                text = "Riesgo ${lastCnvRewrite.analysis.riskScore}/100",
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = BrandColors.TealHealthyDark
+                                                color = fg,
+                                                fontWeight = FontWeight.Bold
                                             )
+                                        }
+
+                                        lastCnvRewrite.analysis.flags.forEach { flag ->
                                             Text(
-                                                text = lastCnvRewrite.assertiveDraft,
+                                                text = "• ${flag.label} (${flag.ntpReference})",
                                                 style = MaterialTheme.typography.bodyMedium,
-                                                color = BrandColors.Slate900
+                                                color = fg
                                             )
+                                        }
+
+                                        Surface(
+                                            color = Color.White,
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(10.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Propuesta Asertiva CNV:",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = BrandColors.TealHealthyDark
+                                                )
+                                                Text(
+                                                    text = lastCnvRewrite.assertiveDraft,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = BrandColors.Slate900
+                                                )
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    OutlinedButton(
+                                                        onClick = {
+                                                            clipboard.setText(AnnotatedString(lastCnvRewrite.assertiveDraft))
+                                                            onShowNotice("Propuesta CNV copiada al portapapeles")
+                                                        },
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .heightIn(min = 48.dp)
+                                                            .testTag("copy_cnv_button")
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.ContentCopy,
+                                                            contentDescription = null,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                        Spacer(modifier = Modifier.width(4.dp))
+                                                        Text("Copiar")
+                                                    }
+                                                    Button(
+                                                        onClick = {
+                                                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                                                type = "text/plain"
+                                                                putExtra(Intent.EXTRA_TEXT, lastCnvRewrite.assertiveDraft)
+                                                            }
+                                                            context.startActivity(
+                                                                Intent.createChooser(sendIntent, "Enviar mensaje CNV")
+                                                            )
+                                                        },
+                                                        colors = ButtonDefaults.buttonColors(
+                                                            containerColor = BrandColors.TealHealthy
+                                                        ),
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .heightIn(min = 48.dp)
+                                                            .testTag("share_cnv_button")
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Share,
+                                                            contentDescription = null,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                        Spacer(modifier = Modifier.width(4.dp))
+                                                        Text("Compartir")
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }

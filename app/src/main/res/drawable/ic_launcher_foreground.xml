@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_launcher_art_1796962326927"
+        android:drawable="@drawable/civiswork_shield_icon_1797247980961"
         android:gravity="center" />
 </layer-list>

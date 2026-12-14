@@ -34,20 +34,24 @@ data class CnvRewriteResult(
 object AntiMobbingAnalyzer {
     private val humiliationPatterns = listOf(
         "inutil", "incapaz", "no sirves", "ridiculo", "tonto", "idiota",
-        "incompetente", "das pena", "siempre igual", "no vales", "patetico"
+        "incompetente", "das pena", "siempre igual", "no vales", "patetico",
+        "no vales para nada", "eres prescindible", "torpe", "desastre"
     )
     private val coercionPatterns = listOf(
         "atente a las consecuencias", "te vas a enterar", "mas te vale",
         "o si no", "despedido", "expediente", "te echo", "tu sabras",
-        "ultima advertencia", "hoy si o si", "no te muevas de aqui"
+        "ultima advertencia", "hoy si o si", "no te muevas de aqui",
+        "haz horas", "si no firmas", "te quedas sin"
     )
     private val isolationPatterns = listOf(
         "nadie cuenta contigo", "no te metas", "sobras", "callate",
-        "no opinas", "fuera de la reunion", "sin copia", "ignoren"
+        "no opinas", "fuera de la reunion", "sin copia", "ignoren",
+        "nadie te quiere", "no pintas nada", "apartado"
     )
     private val externalViolencePatterns = listOf(
         "sinverguenza", "vagos", "os voy a denunciar", "quiero tu nombre",
-        "sois unos ladrones", "te espero fuera", "impresentables", "queja oficial ya"
+        "sois unos ladrones", "te espero fuera", "impresentables", "queja oficial ya",
+        "panda de", "me vais a oir", "incompetentes de ventanilla"
     )
 
     private fun normalize(raw: String): String {
@@ -137,21 +141,21 @@ object AntiMobbingAnalyzer {
 
     fun rewriteToCnv(draftText: String): CnvRewriteResult {
         val analysis = analyzeWorkplaceText(draftText)
-        val assertive = when (analysis.dominantCategory) {
-            MobbingCategory.COERCION ->
+        val assertive = when {
+            analysis.flags.size >= 2 ->
+                "Observo tensión acumulada en este punto y quiero priorizar un entorno de trabajo respetuoso. Propongo centrarnos en los hechos operativos y acordar por escrito los próximos pasos concretos."
+            analysis.dominantCategory == MobbingCategory.COERCION ->
                 "Observo que necesitamos cerrar este entregable hoy para cumplir el plazo del área. ¿Podemos revisar juntos los bloqueos actuales y acordar un horario realista de entrega?"
-            MobbingCategory.HUMILIATION ->
+            analysis.dominantCategory == MobbingCategory.HUMILIATION ->
                 "He detectado incidencias concretas en el procedimiento que conviene ajustar. ¿Te parece si revisamos paso a paso los criterios técnicos en una reunión breve de apoyo?"
-            MobbingCategory.ISOLATION ->
+            analysis.dominantCategory == MobbingCategory.ISOLATION ->
                 "Para coordinar bien el proyecto es importante contar con la visión de todo el equipo. Te invito a aportar tus observaciones antes de cerrar la decisión."
-            MobbingCategory.EXTERNAL_VIOLENCE ->
+            analysis.dominantCategory == MobbingCategory.EXTERNAL_VIOLENCE ->
                 "Entiendo su malestar con el trámite y quiero ayudarle a resolverlo dentro del protocolo vigente. Mantengamos un trato respetuoso para agilizar la gestión."
-            MobbingCategory.NONE ->
-                if (analysis.riskScore >= 35) {
-                    "Propongo plantear este punto con un tono sereno y centrado en los hechos: «Necesitamos revisar la prioridad de esta tarea para avanzar con claridad»."
-                } else {
-                    "Tu mensaje ya mantiene un tono respetuoso y alineado con la Comunicación No Violenta (CNV)."
-                }
+            analysis.riskScore >= 35 ->
+                "Propongo plantear este punto con un tono sereno y centrado en los hechos: «Necesitamos revisar la prioridad de esta tarea para avanzar con claridad»."
+            else ->
+                "Tu mensaje ya mantiene un tono respetuoso y alineado con la Comunicación No Violenta (CNV)."
         }
         return CnvRewriteResult(analysis = analysis, assertiveDraft = assertive)
     }
